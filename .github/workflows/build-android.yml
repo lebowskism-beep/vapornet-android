@@ -1,0 +1,55 @@
+name: Build Android APK
+on: [workflow_dispatch, push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -o vapornet-repo-v1998g-clean2.zip
+          sha256sum index.html
+          grep -q "$(cut -d' ' -f1 MANIFEST.sha256)" <<< "$(sha256sum index.html)" || { echo "INDEX MISMATCH"; exit 1; }
+          grep -o 'v1\.[0-9]*' index.html | head -1
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - run: mkdir -p www && cp index.html www/index.html
+      - run: npm install
+      - run: npx cap add android
+      - run: cp native/MainActivity.java android/app/src/main/java/com/vapornet/app/MainActivity.java
+      - name: Pin version and signing
+        run: |
+          VER=$(grep -o 'v1\.[0-9]*' index.html | head -1 | tr -d v)
+          CODE=$(echo $VER | tr -d .)
+          cp debug.keystore android/app/vapornet.keystore
+          python3 - "$VER" "$CODE" <<'PY'
+          import re,sys
+          ver,code=sys.argv[1],sys.argv[2]
+          p='android/app/build.gradle'; g=open(p).read()
+          g=re.sub(r'versionCode \d+', 'versionCode '+code, g)
+          g=re.sub(r'versionName "[^"]*"', 'versionName "'+ver+'"', g)
+          block=["","android {","    signingConfigs {","        vapornet {",'            storeFile file("vapornet.keystore")','            storePassword "android"','            keyAlias "androiddebugkey"','            keyPassword "android"',"        }","    }","    buildTypes {","        release { signingConfig signingConfigs.vapornet }","        debug { signingConfig signingConfigs.vapornet }","    }","}",""]
+          g=g+chr(10).join(block)
+          open(p,'w').write(g)
+          PY
+          grep -q "versionCode $CODE" android/app/build.gradle
+      - run: |
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp icons/mipmap-$d.png android/app/src/main/res/mipmap-$d/ic_launcher.png
+            cp icons/mipmap-$d.png android/app/src/main/res/mipmap-$d/ic_launcher_round.png
+            cp icons/mipmap-$d.png android/app/src/main/res/mipmap-$d/ic_launcher_foreground.png
+          done
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+      - run: npx cap sync android
+      - run: cd android && ./gradlew assembleRelease
+      - name: Verify
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/apksigner verify --print-certs "$APK"
+          $BT/aapt dump badging "$APK" | head -1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vapornet-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
