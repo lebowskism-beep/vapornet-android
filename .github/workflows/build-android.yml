@@ -6,7 +6,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          unzip -o vapornet-repo-v1998g-clean2.zip
+          unzip -o vapornet-repo-v1998g-clean3.zip
           sha256sum index.html
           grep -q "$(cut -d' ' -f1 MANIFEST.sha256)" <<< "$(sha256sum index.html)" || { echo "INDEX MISMATCH"; exit 1; }
           grep -o 'v1\.[0-9]*' index.html | head -1
